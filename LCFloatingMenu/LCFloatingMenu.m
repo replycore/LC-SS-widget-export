@@ -29,12 +29,12 @@
 
 // Semantic version is maintained here; the exact source commit is embedded
 // automatically by LCOrbit/Build/build.sh for reliable update comparison.
-#define FM_MENU_VERSION @"1.0.49"
+#define FM_MENU_VERSION @"1.0.50"
 #ifndef FM_BUILD_COMMIT
 #define FM_BUILD_COMMIT @"unknown"
 #endif
-static NSString *const FMRepositoryURL=@"https://github.com/dompling/LC-SS-widget-export";
-static NSString *const FMUpdateAPI=@"https://api.github.com/repos/dompling/LC-SS-widget-export/releases/tags/fm-latest";
+static NSString *const FMRepositoryURL=@"https://github.com/replycore/LC-SS-widget-export";
+static NSString *const FMUpdateAPI=@"https://api.github.com/repos/replycore/LC-SS-widget-export/releases/tags/fm-latest";
 static NSString *const FMUpdateCacheVersion=@"LCFloatingMenu.updateIndicator.latestVersion";
 static NSString *const FMUpdateCacheTime=@"LCFloatingMenu.updateIndicator.lastAttempt";
 static NSString *const FMUpdateCacheSuccess=@"LCFloatingMenu.updateIndicator.lastSuccess";
@@ -64,7 +64,7 @@ static void FMFetchUpdateRelease(NSTimeInterval timeout,void (^completion)(NSDic
         if(![release[@"notes"] isEqualToString:@"此版本未提供更新说明。"])
             {completion(release,nil,sequence);return;}
         NSString *version=release[@"version"];
-        NSURL *notesURL=[NSURL URLWithString:[@"https://api.github.com/repos/dompling/LC-SS-widget-export/releases/tags/"
+        NSURL *notesURL=[NSURL URLWithString:[@"https://api.github.com/repos/replycore/LC-SS-widget-export/releases/tags/"
             stringByAppendingString:version]];
         NSURLRequest *notesRequest=[LCOrbitGitHub requestForURL:notesURL timeout:timeout error:nil];
         if(!notesRequest) {completion(release,nil,sequence);return;}
@@ -7509,7 +7509,7 @@ static BOOL sHasAttemptedAutoLaunch=NO;
         [access.heightAnchor constraintEqualToConstant:60].active=YES;
     }
     UIControl *repository=[self navigationRow:@"GitHub 仓库"
-        subtitle:@"github.com/dompling/LC-SS-widget-export"
+        subtitle:@"github.com/replycore/LC-SS-widget-export"
         symbol:@"link.circle.fill"
         badgeColor:[UIColor colorWithRed:0/255.0 green:122/255.0 blue:255/255.0 alpha:1.0]
         action:@selector(openRepository)];

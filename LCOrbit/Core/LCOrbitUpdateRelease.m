@@ -64,7 +64,7 @@ static BOOL RVersion(id value) {
        ![release[@"downloadURL"] isKindOfClass:NSString.class] ||
        ![release[@"notes"] isKindOfClass:NSString.class]) return RFail(error);
     NSString *link=release[@"downloadURL"];
-    NSString *prefix=@"https://github.com/dompling/LC-SS-widget-export/releases/download/";
+    NSString *prefix=@"https://github.com/replycore/LC-SS-widget-export/releases/download/";
     NSURL *url=[NSURL URLWithString:link];
     NSArray<NSString *> *parts=url.path.pathComponents;
     if(![link hasPrefix:prefix] || !url || url.user || url.password || url.fragment ||

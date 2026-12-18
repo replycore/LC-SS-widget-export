@@ -376,7 +376,7 @@ static void CompleteGitHub(NSString *login,NSInteger status) {
 }
 static NSDictionary *UpdateRelease(NSString *version) {
     return @{@"version":version,@"commit":@"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        @"downloadURL":@"https://github.com/dompling/LC-SS-widget-export/releases/download/fm-latest/LCFloatingMenu.dylib",
+        @"downloadURL":@"https://github.com/replycore/LC-SS-widget-export/releases/download/fm-latest/LCFloatingMenu.dylib",
         @"sha256":@"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
         @"notes":@"更新说明：改善设置中的更新提醒。"};
 }
@@ -392,7 +392,7 @@ static void CompleteUpdateJSON(NSDictionary *json) {
     void (^completion)(NSData *,NSHTTPURLResponse *,NSError *)=GitHubCompletions.lastObject;
     [GitHubCompletions removeLastObject];
     completion([NSJSONSerialization dataWithJSONObject:json options:0 error:nil],
-        [[NSHTTPURLResponse alloc] initWithURL:[NSURL URLWithString:@"https://api.github.com/repos/dompling/LC-SS-widget-export/releases/tags/fm-latest"]
+        [[NSHTTPURLResponse alloc] initWithURL:[NSURL URLWithString:@"https://api.github.com/repos/replycore/LC-SS-widget-export/releases/tags/fm-latest"]
         statusCode:200 HTTPVersion:@"HTTP/1.1" headerFields:@{}],nil);
 }
 static void CompleteUpdateRequest(NSString *version) {
