@@ -70,7 +70,12 @@ static NSArray<NSDictionary *> *ScanInstalledApps(NSMutableArray<NSString *> *di
     NSMutableArray<NSDictionary *> *roots=[NSMutableArray arrayWithObject:
         @{@"path":privateRoot,@"shared":@NO}];
     NSString *group=String([LCOrbitHost appGroupPath]);
-    if(group.length) [roots addObject:@{@"path":[group stringByAppendingPathComponent:@"LiveContainer/Applications"],@"shared":@YES}];
+    if(group.length) {
+        // LiveStore shared guests live under LiveStore/Applications;
+        // scan both roots so a migrated install keeps its shared apps.
+        [roots addObject:@{@"path":[group stringByAppendingPathComponent:@"LiveStore/Applications"],@"shared":@YES}];
+        [roots addObject:@{@"path":[group stringByAppendingPathComponent:@"LiveContainer/Applications"],@"shared":@YES}];
+    }
     else [diagnostics addObject:@"inventory-error scope=shared reason=missing-app-group"];
     NSFileManager *fm=NSFileManager.defaultManager;
     NSMutableSet *seenFolders=[NSMutableSet set];
@@ -182,7 +187,8 @@ static BOOL LaunchTarget(NSDictionary *target,NSError **error) {
     NSURLComponents *url=[NSURLComponents new];
     url.scheme=String(HostCall(NSUserDefaults.class,@"lcAppUrlScheme"));
     if(!url.scheme.length) return Fail(error,LCOrbitGuestErrorMissingScheme,@"无法确认当前 LC 的 URL Scheme。");
-    url.host=@"livecontainer-launch";
+    // LiveStore routes livestore-launch, LiveContainer livecontainer-launch.
+    url.host=[url.scheme hasPrefix:@"livestore"]?@"livestore-launch":@"livecontainer-launch";
     url.queryItems=@[[NSURLQueryItem queryItemWithName:@"bundle-name" value:target[@"path"]],
         [NSURLQueryItem queryItemWithName:@"container-folder-name" value:target[@"uuid"]]];
     if(!url.URL) return Fail(error,LCOrbitGuestErrorInvalidURL,@"目标 URL 不合法。");

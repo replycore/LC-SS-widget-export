@@ -8,6 +8,17 @@ static NSUserDefaults *Defaults;
 static NSUInteger Failures, Assertions, Notices;
 @implementation LCOrbitHost
 + (NSString *)appGroupPath { return Group; }
++ (NSString *)sharedRootName {
+    NSString *group=[self appGroupPath];BOOL dir=NO;
+    if(group.length && [NSFileManager.defaultManager fileExistsAtPath:[group stringByAppendingPathComponent:@"LiveStore"] isDirectory:&dir] && dir) return @"LiveStore";
+    dir=NO;
+    if(group.length && [NSFileManager.defaultManager fileExistsAtPath:[group stringByAppendingPathComponent:@"LiveContainer"] isDirectory:&dir] && dir) return @"LiveContainer";
+    return @"LiveStore";
+}
++ (NSString *)sharedPathForComponent:(NSString *)component {
+    NSString *group=[self appGroupPath];
+    return group.length&&component.length?[[group stringByAppendingPathComponent:[self sharedRootName]] stringByAppendingPathComponent:component]:nil;
+}
 + (NSUserDefaults *)hostDefaults { return Defaults; }
 + (NSDictionary *)guestInfo { return nil; }
 + (NSString *)guestIdentifier { return CurrentID ?: @"test.host"; }

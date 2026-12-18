@@ -16,6 +16,17 @@ extern NSUInteger OrbitTestDiskLoads;
 + (NSUserDefaults *)hostDefaults { return Defaults; }
 + (BOOL)isHostUI { return YES; }
 + (NSString *)appGroupPath { return nil; }
++ (NSString *)sharedRootName {
+    NSString *group=[self appGroupPath];BOOL dir=NO;
+    if(group.length && [NSFileManager.defaultManager fileExistsAtPath:[group stringByAppendingPathComponent:@"LiveStore"] isDirectory:&dir] && dir) return @"LiveStore";
+    dir=NO;
+    if(group.length && [NSFileManager.defaultManager fileExistsAtPath:[group stringByAppendingPathComponent:@"LiveContainer"] isDirectory:&dir] && dir) return @"LiveContainer";
+    return @"LiveStore";
+}
++ (NSString *)sharedPathForComponent:(NSString *)component {
+    NSString *group=[self appGroupPath];
+    return group.length&&component.length?[[group stringByAppendingPathComponent:[self sharedRootName]] stringByAppendingPathComponent:component]:nil;
+}
 + (NSDictionary *)guestInfo { return nil; }
 + (NSString *)guestIdentifier { return @"storage.status.test"; }
 + (UIWindowScene *)activeScene { return nil; }

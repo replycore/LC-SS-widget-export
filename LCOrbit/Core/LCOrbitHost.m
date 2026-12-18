@@ -12,6 +12,27 @@
     return [defaults isKindOfClass:NSUserDefaults.class]?defaults:NSUserDefaults.standardUserDefaults;
 }
 + (NSString *)appGroupPath { return [self callHostSelector:@"lcAppGroupPath"]; }
++ (NSString *)sharedRootName {
+    NSString *group=[self appGroupPath];
+    NSFileManager *fm=NSFileManager.defaultManager;
+    BOOL isDirectory=NO;
+    if(group.length &&
+       [fm fileExistsAtPath:[group stringByAppendingPathComponent:@"LiveStore"]
+                isDirectory:&isDirectory] && isDirectory)
+        return @"LiveStore";
+    isDirectory=NO;
+    if(group.length &&
+       [fm fileExistsAtPath:[group stringByAppendingPathComponent:@"LiveContainer"]
+                isDirectory:&isDirectory] && isDirectory)
+        return @"LiveContainer";
+    return @"LiveStore";
+}
++ (NSString *)sharedPathForComponent:(NSString *)component {
+    NSString *group=[self appGroupPath];
+    if(!group.length || !component.length) return nil;
+    return [[group stringByAppendingPathComponent:[self sharedRootName]]
+        stringByAppendingPathComponent:component];
+}
 + (NSDictionary *)guestInfo { return [self callHostSelector:@"guestAppInfo"]; }
 + (NSString *)guestIdentifier {
     return [self callHostSelector:@"lcGuestAppId"] ?: NSBundle.mainBundle.bundleIdentifier ?: @"unknown";
@@ -46,9 +67,12 @@
     if(![self activeScene] || ![self guestInfo]) return NO;
     SEL side=NSSelectorFromString(@"isSideStore");
     SEL process=NSSelectorFromString(@"isLiveProcess");
-    if(![NSUserDefaults respondsToSelector:side] ||
-       ![NSUserDefaults respondsToSelector:process]) return NO;
-    return !((BOOL(*)(id,SEL))objc_msgSend)(NSUserDefaults.class,side) &&
+    if(![NSUserDefaults respondsToSelector:process]) return NO;
+    // LiveStore has no isSideStore selector and is never a SideStore
+    // guest container; a missing selector means NO, not unsupported.
+    BOOL isSideStore=[NSUserDefaults respondsToSelector:side] &&
+        ((BOOL(*)(id,SEL))objc_msgSend)(NSUserDefaults.class,side);
+    return !isSideStore &&
            !((BOOL(*)(id,SEL))objc_msgSend)(NSUserDefaults.class,process);
 }
 @end

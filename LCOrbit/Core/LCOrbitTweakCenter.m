@@ -30,7 +30,8 @@ static NSString *TCHome(void) {
 static NSString *TCRoot(BOOL shared) {
     NSString *base=shared?[LCOrbitHost appGroupPath]:TCHome();
     if(!base.length) return nil;
-    return [base stringByAppendingPathComponent:shared?@"LiveContainer/Tweaks":@"Documents/Tweaks"];
+    if(shared) return [LCOrbitHost sharedPathForComponent:@"Tweaks"];
+    return [base stringByAppendingPathComponent:@"Documents/Tweaks"];
 }
 static NSString *TCFileInRoot(NSString *root, NSString *name) {
     NSString *active=[root stringByAppendingPathComponent:name];
@@ -41,7 +42,9 @@ static NSString *TCFileInRoot(NSString *root, NSString *name) {
 static BOOL TCScope(NSDictionary *guest) {
     NSString *path=guest[@"folder"];
     NSString *group=[LCOrbitHost appGroupPath];
-    return group.length && [path hasPrefix:[group stringByAppendingPathComponent:@"LiveContainer/Applications/"]];
+    return group.length &&
+        ([path hasPrefix:[group stringByAppendingPathComponent:@"LiveStore/Applications/"]] ||
+         [path hasPrefix:[group stringByAppendingPathComponent:@"LiveContainer/Applications/"]]);
 }
 static NSString *TCManagedName(NSDictionary *guest) {
     NSString *identity=[NSString stringWithFormat:@"%@|%@",

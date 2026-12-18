@@ -59,9 +59,8 @@ static NSString *GuestActivationNotificationName(NSString *bundle,NSString *cont
     return [NSString stringWithFormat:@"com.dompling.lcorbit.guest-uikit-activate.%@.%@",bundle,container];
 }
 static NSString *GuestUIKitModeFile(void) {
-    NSString *group=[LCOrbitHost appGroupPath];
-    return group.length?[[group stringByAppendingPathComponent:@"LiveContainer/LCOrbit"]
-        stringByAppendingPathComponent:@"guest-uikit-modes.json"]:nil;
+    return [[LCOrbitHost sharedPathForComponent:@"LCOrbit"]
+        stringByAppendingPathComponent:@"guest-uikit-modes.json"];
 }
 static BOOL GuestUIKitModeSelected(void) {
     if(![LCOrbitHost guestInfo]) return NO;
@@ -95,8 +94,7 @@ static BOOL GuestUIKitModeSelected(void) {
 }
 
 static NSString *GuestDiagnosticDirectory(void) {
-    NSString *group=[LCOrbitHost appGroupPath];
-    return group.length?[group stringByAppendingPathComponent:@"LiveContainer/LCOrbit"]:nil;
+    return [LCOrbitHost sharedPathForComponent:@"LCOrbit"];
 }
 static NSString *GuestDiagnosticPath(void) {
     return [GuestDiagnosticDirectory() stringByAppendingPathComponent:@"GuestUIKit-runtime.json"];

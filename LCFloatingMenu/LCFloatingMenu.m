@@ -2263,8 +2263,12 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
        sceneBounds.size.width<=0 || sceneBounds.size.height<=0) return;
     SEL sideSel=NSSelectorFromString(@"isSideStore");
     SEL procSel=NSSelectorFromString(@"isLiveProcess");
-    if(![NSUserDefaults respondsToSelector:sideSel] || ![NSUserDefaults respondsToSelector:procSel]) return;
-    if(((BOOL(*)(id,SEL))objc_msgSend)(NSUserDefaults.class,sideSel) ||
+    if(![NSUserDefaults respondsToSelector:procSel]) return;
+    // LiveStore has no isSideStore selector and is never a SideStore
+    // guest container; a missing selector means NO, not unsupported.
+    BOOL isSideStore=[NSUserDefaults respondsToSelector:sideSel] &&
+        ((BOOL(*)(id,SEL))objc_msgSend)(NSUserDefaults.class,sideSel);
+    if(isSideStore ||
        ((BOOL(*)(id,SEL))objc_msgSend)(NSUserDefaults.class,procSel)) return;
     if(self.window && self.window.windowScene != scene) [self detachFromScene];
     FMStyleScene=scene;

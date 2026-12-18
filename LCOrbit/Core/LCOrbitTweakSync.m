@@ -39,8 +39,7 @@ static NSSet<NSString *> *LoadedImages(void) {
     return images;
 }
 static NSString *SharedTweakRoot(void) {
-    NSString *group=[LCOrbitHost appGroupPath];
-    return group.length?[group stringByAppendingPathComponent:@"LiveContainer/Tweaks"]:nil;
+    return [LCOrbitHost sharedPathForComponent:@"Tweaks"];
 }
 static NSString *const AutomaticPluginNamesKey=@"LCFloatingMenu.autoSyncSharedPluginNames";
 static NSArray<NSString *> *AutomaticPluginNames(void) {

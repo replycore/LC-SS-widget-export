@@ -19,8 +19,7 @@ static NSString *AuditTweakRoot(NSString **context, NSDictionary **guestInfo) {
     if(context) *context=isHost?@"lc-host":isShared?@"shared-guest":@"private-guest";
     if(isShared) {
         NSString *group=[LCOrbitHost appGroupPath];
-        return group.length?
-            [group stringByAppendingPathComponent:@"LiveContainer/Tweaks"]:nil;
+        return group.length?[LCOrbitHost sharedPathForComponent:@"Tweaks"]:nil;
     }
     const char *home=getenv("LC_HOME_PATH");
     return home && home[0]?
@@ -66,7 +65,7 @@ static void AuditSharedStorage(NSSet<NSString *> *images, NSMutableArray<NSStrin
         [lines addObject:@"shared-disk error=app-group-unavailable"];
         return;
     }
-    NSString *root=[group stringByAppendingPathComponent:@"LiveContainer"];
+    NSString *root=[group stringByAppendingPathComponent:[LCOrbitHost sharedRootName]];
     NSString *tweakRoot=[root stringByAppendingPathComponent:@"Tweaks"];
     NSString *appsRoot=[root stringByAppendingPathComponent:@"Applications"];
     NSString *running=AuditRunningFloatingMenu(images);

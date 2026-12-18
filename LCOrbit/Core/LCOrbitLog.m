@@ -72,8 +72,8 @@ static int Lock(NSString *path) {
 }
 static void Unlock(int descriptor) { flock(descriptor,LOCK_UN);close(descriptor); }
 static NSString *LegacyRoot(void) {
-    NSString *group=[LCOrbitHost appGroupPath];
-    if(group.length) return [group stringByAppendingPathComponent:@"LiveContainer/LCFloatingMenu"];
+    NSString *shared=[LCOrbitHost sharedPathForComponent:@"LCFloatingMenu"];
+    if(shared.length) return shared;
     const char *home=getenv("LC_HOME_PATH");
     return home && home[0]?[[NSString stringWithUTF8String:home] stringByAppendingPathComponent:@"Documents/LCFloatingMenu"]:nil;
 }
