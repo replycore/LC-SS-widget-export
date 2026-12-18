@@ -14,28 +14,47 @@ static NSUInteger AutomaticRefreshes;
 static BOOL NativeSupported;
 static NSMutableDictionary *NativeTask;
 static NSUInteger NativeLaunches, NativeActivations, NativeCloses, NativeHomes;
+@interface UIApplication : NSObject
++ (instancetype)sharedApplication;
+- (BOOL)supportsMultipleScenes;
+@end
+@implementation UIApplication
++ (instancetype)sharedApplication { static UIApplication *app;static dispatch_once_t once;dispatch_once(&once,^{app=[self new];});return app; }
+- (BOOL)supportsMultipleScenes { return NativeSupported; }
+@end
 @interface MultitaskWindowManager : NSObject @end
 @implementation MultitaskWindowManager
-+ (BOOL)orbitSupportsNativeTaskWindows { return NativeSupported; }
-+ (NSArray *)orbitRunningTasks { return NativeTask?@[NativeTask]:@[]; }
-+ (BOOL)orbitShowHome { NativeHomes++;return YES; }
-+ (NSDictionary *)orbitTaskForBundleId:(NSString *)bundle dataUUID:(NSString *)container {
-    return [NativeTask[@"bundle"] isEqual:bundle] && [NativeTask[@"container"] isEqual:container]?NativeTask:nil;
-}
-+ (void)orbitOpenAppWindowWithDisplayName:(NSString *)name bundleId:(NSString *)bundle dataUUID:(NSString *)container completionHandler:(void (^)(NSNumber *,NSError *))completion {
++ (void)openAppWindowWithDisplayName:(NSString *)name dataUUID:(NSString *)container bundleId:(NSString *)bundle pidCallback:(void (^)(NSNumber *,NSError *))completion {
     NativeLaunches++;
     NativeTask=[@{@"bundle":bundle,@"container":container,@"folder":[@"/fixture/" stringByAppendingString:bundle],
-        @"title":name,@"running":@YES,@"active":@YES,@"token":NSUUID.UUID.UUIDString} mutableCopy];
+        @"title":name,@"running":@YES,@"active":@YES} mutableCopy];
     completion(@789,nil);
 }
-+ (BOOL)orbitActivateTaskWithBundleId:(NSString *)bundle dataUUID:(NSString *)container {
-    if(![self orbitTaskForBundleId:bundle dataUUID:container]) return NO;
++ (BOOL)openExistingAppWindowWithDataUUID:(NSString *)container {
+    if(![NativeTask[@"container"] isEqual:container]) return NO;
     NativeActivations++;NativeTask[@"active"]=@YES;return YES;
 }
-+ (BOOL)orbitCloseTaskWithBundleId:(NSString *)bundle dataUUID:(NSString *)container {
-    if(![self orbitTaskForBundleId:bundle dataUUID:container]) return NO;
+@end
+@interface MultitaskManager : NSObject @end
+@implementation MultitaskManager
++ (NSArray *)registeredContainers { return NativeTask?@[NativeTask[@"container"]]:@[]; }
++ (NSDictionary *)runningTaskInfoWithContainer:(NSString *)container {
+    if(![NativeTask[@"container"] isEqual:container]) return nil;
+    return @{@"container":container,@"dataUUID":container,@"pid":@789,
+        @"displayName":NativeTask[@"title"]?:@"",@"bundleId":NativeTask[@"bundle"]};
+}
++ (BOOL)terminateAppWithContainer:(NSString *)container {
+    if(![NativeTask[@"container"] isEqual:container]) return NO;
     NativeCloses++;NativeTask=nil;return YES;
 }
+@end
+@interface MultitaskDockManager : NSObject
++ (instancetype)shared;
+- (void)minimizeAllWindowsWithExcept:(id)except;
+@end
+@implementation MultitaskDockManager
++ (instancetype)shared { static MultitaskDockManager *manager;static dispatch_once_t once;dispatch_once(&once,^{manager=[self new];});return manager; }
+- (void)minimizeAllWindowsWithExcept:(id)except { NativeHomes++; }
 @end
 @interface LCOrbitAutomaticPiP : NSObject @end
 @implementation LCOrbitAutomaticPiP
@@ -422,13 +441,13 @@ int main(void) {
             NSUInteger oldVirtualLaunches=Launches;
             Expect(![bridge launchGuest:namesake error:&error] && NativeLaunches==0,@"new native launch rejects same-name app when LC resolves another scope");
             Expect([bridge launchGuest:a error:&error] && NativeLaunches==1 && Launches==oldVirtualLaunches,@"iPad adaptive launch uses native-window bridge without virtual fallback");
-            Expect([bridge isRunningGuest:a] && [bridge isCurrentGuest:a],@"native window participates in exact running/current identity");
+            Expect([bridge isRunningGuest:a] && ![bridge isCurrentGuest:a],@"native window participates in exact running identity; LiveStore exposes no active-scene query");
             Expect([bridge launchGuest:a error:&error] && NativeLaunches==1 && NativeActivations==1,@"native relaunch activates existing window");
             [bridge showHome];
             Expect(NativeHomes==1 && [NativeTask[@"running"] boolValue],@"native Home activates LC main scene without ending task");
             Expect(![bridge closeGuest:namesake error:&error] && NativeCloses==0,@"native close rejects different-scope namesake");
             NSDictionary *nativeCard=[bridge runningTasks].firstObject;
-            Expect([nativeCard[@"native"] boolValue] && !nativeCard[@"window"] && [nativeCard[@"token"] isEqual:NativeTask[@"token"]],@"native descriptor retains token without virtual-view placeholder");
+            Expect([nativeCard[@"native"] boolValue] && !nativeCard[@"window"] && [nativeCard[@"token"] isEqual:@"ls-native-a-789"],@"native descriptor retains token without virtual-view placeholder");
             Expect([bridge closeTask:nativeCard error:&error] && NativeCloses==1,@"exact native close reaches matching system scene");
             Expect(![bridge closeTask:nativeCard error:&error] && NativeCloses==1,@"stale native close cannot reach another task");
             [bridge setUseSystemMenu:NO error:&error];

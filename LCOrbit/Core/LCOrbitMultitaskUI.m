@@ -1003,7 +1003,10 @@ static void PiPStarting(id manager,SEL selector,id controller) {
     if(@available(iOS 16.1,*)) {} else return NO;
     if(!UIApplication.sharedApplication.supportsMultipleScenes) return NO;
     Class manager=HostClass(@"MultitaskWindowManager");
-    return ![manager respondsToSelector:NSSelectorFromString(@"orbitSupportsNativeTaskWindows")];
+    Class tasks=NSClassFromString(@"MultitaskManager");
+    return !([tasks respondsToSelector:NSSelectorFromString(@"registeredContainers")] &&
+        [tasks respondsToSelector:NSSelectorFromString(@"runningTaskInfoWithContainer:")] &&
+        [manager respondsToSelector:NSSelectorFromString(@"openAppWindowWithDisplayName:dataUUID:bundleId:pidCallback:")]);
 }
 // Historical UI API reports the switch, not whether the Guest owns the inset.
 + (NSInteger)topInsetModeForBundle:(NSString *)bundle {
