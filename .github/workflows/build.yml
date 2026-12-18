@@ -2,6 +2,7 @@ name: Xcode - Build
 
 on: 
   push:
+    branches-ignore: [livestore]
     paths-ignore:
       - 'LCFloatingMenu/**'
       - '.github/workflows/lc-floating-menu.yml'
