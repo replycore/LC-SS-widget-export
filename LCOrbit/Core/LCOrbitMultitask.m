@@ -72,6 +72,7 @@ static void DismissTaskOverview(void) {
     Class switcher=NSClassFromString(@"LCOrbitTaskSwitcher");SEL dismiss=NSSelectorFromString(@"dismiss");
     if([switcher respondsToSelector:dismiss]) ((void(*)(id,SEL))objc_msgSend)(switcher,dismiss);
 }
+static NSString *CanonicalFolder(NSString *path);
 static NSDictionary *NativeTask(NSDictionary *guest) {
     if(![guest isKindOfClass:NSDictionary.class] || ![guest[@"path"] isKindOfClass:NSString.class] ||
        ![guest[@"uuid"] isKindOfClass:NSString.class] || ![guest[@"folder"] isKindOfClass:NSString.class])
@@ -83,6 +84,18 @@ static NSDictionary *NativeTask(NSDictionary *guest) {
     // window registration (no bundleId); only native tasks match here.
     if(![info isKindOfClass:NSDictionary.class] || ![info[@"bundleId"] isKindOfClass:NSString.class])
         return nil;
+    // The synthesized descriptor carries the guest's folder, so scope
+    // must be verified against the host's own bundle resolution first;
+    // otherwise a same-name guest in another scope would match and
+    // could close the real task.
+    Class sharedUtils=NSClassFromString(@"LCSharedUtils");
+    SEL resolve=NSSelectorFromString(@"findBundleWithBundleId:isSharedAppOut:");
+    if([sharedUtils respondsToSelector:resolve]) {
+        bool shared=false;
+        id resolved=((id(*)(id,SEL,id,bool*))objc_msgSend)(sharedUtils,resolve,guest[@"path"],&shared);
+        if(![CanonicalFolder(Call(resolved,@"bundlePath")) isEqual:CanonicalFolder(guest[@"folder"])])
+            return nil;
+    }
     // Token must be stable across calls yet change on restart: pid
     // distinguishes generations when the host has registered it.
     NSString *token=[info[@"pid"] isKindOfClass:NSNumber.class]?
