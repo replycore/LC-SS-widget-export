@@ -2206,6 +2206,10 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     }];
 }
 
+@interface FMManager (FMWheelIntegration)
+- (void)syncEdgeHandle;
+- (void)openWheelSettings;
+@end
 @implementation FMManager {
     CGPoint _panStartPoint;
     CGPoint _panOriginalCenter;

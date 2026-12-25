@@ -161,11 +161,6 @@ static void SuppressRemoteLayers(CALayer *layer,Class hostClass,NSMapTable<CALay
 static LCOrbitDockLaunchCover *ActiveLaunchCover;
 
 @implementation LCOrbitDockLaunchCover
-- (void)clearAllTapped:(UIButton *)sender {
-    sender.enabled=NO;
-    [LCOrbitMultitask closeAllTasks];
-    [self animateDismissWithCompletion:^{ [LCOrbitTaskSwitcher dismiss]; }];
-}
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.backgroundColor=[UIColor colorWithWhite:.13 alpha:1];
@@ -353,6 +348,11 @@ static UIWindow *OverviewWindow;
 @end
 
 @implementation LCOrbitTaskOverviewController
+- (void)clearAllTapped:(UIButton *)sender {
+    sender.enabled=NO;
+    [LCOrbitMultitask closeAllTasks];
+    [self animateDismissWithCompletion:^{ [LCOrbitTaskSwitcher dismiss]; }];
+}
 - (UIView *)dockArtworkForApp:(NSDictionary *)app size:(CGFloat)size current:(BOOL)current {
     UIView *artwork=self.iconProvider?self.iconProvider(app,size,current):nil;
     if(!artwork) {
