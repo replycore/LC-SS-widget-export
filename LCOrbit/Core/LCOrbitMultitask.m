@@ -74,25 +74,48 @@ static BOOL LSNativeSupported(void) {
     return [application respondsToSelector:scenes] &&
         ((BOOL(*)(id,SEL))objc_msgSend)(application,scenes);
 }
+// This file is also compiled by the host-side tests against the
+// macOS SDK with a stub UIKit, so UIKit is reached dynamically
+// (NSClassFromString / objc_msgSend) like the rest of the file.
+// UISceneActivationState: foregroundActive 0, foregroundInactive 1.
+// UIWindowLevelNormal is 0.
+static id SharedApplication(void) {
+    return Call(NSClassFromString(@"UIApplication"),@"sharedApplication");
+}
+static NSInteger IntegerCall(id object,NSString *name) {
+    SEL selector=NSSelectorFromString(name);
+    return [object respondsToSelector:selector]?
+        ((NSInteger(*)(id,SEL))objc_msgSend)(object,selector):0;
+}
+static double DoubleCall(id object,NSString *name) {
+    SEL selector=NSSelectorFromString(name);
+    return [object respondsToSelector:selector]?
+        ((double(*)(id,SEL))objc_msgSend)(object,selector):0;
+}
+static BOOL BoolCall(id object,NSString *name) {
+    SEL selector=NSSelectorFromString(name);
+    return [object respondsToSelector:selector] &&
+        ((BOOL(*)(id,SEL))objc_msgSend)(object,selector);
+}
 // A native task scene hosts its AppSceneViewController directly
 // (SwiftUI representable); a virtual task hosts it inside a
 // DecoratedAppSceneViewController in the main scene. Only the
 // former identifies a native scene / native active container.
-static id FindNativeAppSceneVC(UIViewController *controller) {
+static id FindNativeAppSceneVC(id controller) {
     if(!controller) return nil;
     Class decorated=NSClassFromString(@"DecoratedAppSceneViewController");
     if(decorated && [controller isKindOfClass:decorated]) return nil;
     Class sceneClass=NSClassFromString(@"AppSceneViewController");
     if(sceneClass && [controller isKindOfClass:sceneClass]) return controller;
-    for(UIViewController *child in controller.childViewControllers) {
+    for(id child in Call(controller,@"childViewControllers")) {
         id found=FindNativeAppSceneVC(child);
         if(found) return found;
     }
-    return FindNativeAppSceneVC(controller.presentedViewController);
+    return FindNativeAppSceneVC(Call(controller,@"presentedViewController"));
 }
-static id NativeAppSceneVCInScene(UIWindowScene *scene) {
-    for(UIWindow *window in scene.windows) {
-        id found=FindNativeAppSceneVC(window.rootViewController);
+static id NativeAppSceneVCInScene(id scene) {
+    for(id window in Call(scene,@"windows")) {
+        id found=FindNativeAppSceneVC(Call(window,@"rootViewController"));
         if(found) return found;
     }
     return nil;
@@ -107,12 +130,13 @@ static id NativeAppSceneVCInScene(UIWindowScene *scene) {
 static NSString *ForegroundNativeContainer(void) {
     if(!NSThread.isMainThread) return nil;
     if(!NSClassFromString(@"AppSceneViewController")) return nil;
+    Class windowSceneClass=NSClassFromString(@"UIWindowScene");
     BOOL sawForeground=NO;
-    for(UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
-        if(![scene isKindOfClass:UIWindowScene.class] ||
-           scene.activationState!=UISceneActivationStateForegroundActive) continue;
+    for(id scene in Call(SharedApplication(),@"connectedScenes")) {
+        if(!windowSceneClass || ![scene isKindOfClass:windowSceneClass] ||
+           IntegerCall(scene,@"activationState")!=0) continue;
         sawForeground=YES;
-        id appScene=NativeAppSceneVCInScene((UIWindowScene *)scene);
+        id appScene=NativeAppSceneVCInScene(scene);
         if(!appScene) continue;
         id container=Call(appScene,@"dataUUID");
         if([container isKindOfClass:NSString.class] && [container length])
@@ -124,25 +148,26 @@ static NSString *ForegroundNativeContainer(void) {
 // The host home scene is the window scene that hosts no native
 // task and has a normal-level window with a root controller
 // (plugin overlay/settings windows sit above normal level).
-static UIWindowScene *HostHomeScene(void) {
+static id HostHomeScene(void) {
     if(!NSThread.isMainThread) return nil;
-    UIWindowScene *best=nil;
+    Class windowSceneClass=NSClassFromString(@"UIWindowScene");
+    id best=nil;
     NSInteger bestScore=-1;
-    for(UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
-        if(![scene isKindOfClass:UIWindowScene.class]) continue;
-        UIWindowScene *windowScene=(UIWindowScene *)scene;
-        if(NativeAppSceneVCInScene(windowScene)) continue;
+    for(id scene in Call(SharedApplication(),@"connectedScenes")) {
+        if(!windowSceneClass || ![scene isKindOfClass:windowSceneClass]) continue;
+        if(NativeAppSceneVCInScene(scene)) continue;
         NSInteger score=0;
         BOOL hasRoot=NO;
-        for(UIWindow *window in windowScene.windows) {
-            if(window.windowLevel!=UIWindowLevelNormal || !window.rootViewController)
+        for(id window in Call(scene,@"windows")) {
+            if(DoubleCall(window,@"windowLevel")!=0 ||
+               !Call(window,@"rootViewController"))
                 continue;
             hasRoot=YES;
-            if(window.isKeyWindow) score+=2;
+            if(BoolCall(window,@"isKeyWindow")) score+=2;
         }
         if(!hasRoot) continue;
-        if(scene.activationState==UISceneActivationStateForegroundInactive) score+=1;
-        if(score>bestScore) { bestScore=score;best=windowScene; }
+        if(IntegerCall(scene,@"activationState")==1) score+=1;
+        if(score>bestScore) { bestScore=score;best=scene; }
     }
     return best;
 }
@@ -594,15 +619,20 @@ static void FinishLaunch(NSUUID *token,NSNumber *pid,NSError *error) {
         SEL home=NSSelectorFromString(@"minimizeAllWindowsWithExcept:");
         if([dock respondsToSelector:home]) ((void(*)(id,SEL,id))objc_msgSend)(dock,home,nil);
         NSString *scheme=Call(NSUserDefaults.class,@"lcAppUrlScheme");
+        id application=SharedApplication();
         if([scheme isKindOfClass:NSString.class] && scheme.length) {
             NSURL *url=[NSURL URLWithString:[NSString stringWithFormat:@"%@://",scheme]];
-            if(url) [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
+            SEL open=NSSelectorFromString(@"openURL:options:completionHandler:");
+            if(url && [application respondsToSelector:open])
+                ((void(*)(id,SEL,id,id,id))objc_msgSend)(application,open,url,@{},nil);
         }
-        UIWindowScene *homeScene=HostHomeScene();
-        if(homeScene && homeScene.activationState!=UISceneActivationStateForegroundActive)
-            [UIApplication.sharedApplication
-                requestSceneSessionActivation:homeScene.session
-                userActivity:nil options:nil errorHandler:nil];
+        id homeScene=HostHomeScene();
+        SEL activate=NSSelectorFromString(
+            @"requestSceneSessionActivation:userActivity:options:errorHandler:");
+        if(homeScene && IntegerCall(homeScene,@"activationState")!=0 &&
+           [application respondsToSelector:activate])
+            ((void(*)(id,SEL,id,id,id,id))objc_msgSend)(application,activate,
+                Call(homeScene,@"session"),nil,nil,nil);
     }
     for(id window in [self windows]) SetVisible(window,NO);
     ActiveWindow=nil;

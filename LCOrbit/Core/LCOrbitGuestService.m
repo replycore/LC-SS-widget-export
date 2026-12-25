@@ -287,7 +287,10 @@ NSString *const LCOrbitGuestErrorDomain=@"LCOrbitGuestErrorDomain";
         if([LCOrbitHost isHostUI]) {
             NSString *scheme=String(HostCall(NSUserDefaults.class,@"lcAppUrlScheme"));
             NSURL *home=[NSURL URLWithString:[NSString stringWithFormat:@"%@://",scheme]];
-            if(home) [UIApplication.sharedApplication openURL:home options:@{} completionHandler:nil];
+            id application=HostCall(NSClassFromString(@"UIApplication"),@"sharedApplication");
+            SEL open=NSSelectorFromString(@"openURL:options:completionHandler:");
+            if(home && [application respondsToSelector:open])
+                ((void(*)(id,SEL,id,id,id))objc_msgSend)(application,open,home,@{},nil);
             return YES;
         }
         return [self launchGuestPath:@"ui" uuid:@"builtin" error:error];
