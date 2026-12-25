@@ -161,6 +161,11 @@ static void SuppressRemoteLayers(CALayer *layer,Class hostClass,NSMapTable<CALay
 static LCOrbitDockLaunchCover *ActiveLaunchCover;
 
 @implementation LCOrbitDockLaunchCover
+- (void)clearAllTapped:(UIButton *)sender {
+    sender.enabled=NO;
+    [LCOrbitMultitask closeAllTasks];
+    [self animateDismissWithCompletion:^{ [LCOrbitTaskSwitcher dismiss]; }];
+}
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.backgroundColor=[UIColor colorWithWhite:.13 alpha:1];
@@ -297,6 +302,7 @@ static UIImage *TaskIcon(NSDictionary *task) {
 @property(nonatomic,strong) UIVisualEffectView *dockGlass;
 @property(nonatomic,strong) UIVisualEffectView *backdrop;
 @property(nonatomic,strong) UILabel *emptyLabel;
+@property(nonatomic,strong) UIButton *clearButton;
 @property(nonatomic,strong) UIScrollView *dockScroll;
 @property(nonatomic,strong) NSMutableArray<LCOrbitTaskPlacement *> *placements;
 @property(nonatomic,strong) NSMutableArray<LCOrbitTaskCard *> *cards;
@@ -366,6 +372,24 @@ static UIWindow *OverviewWindow;
 - (void)viewDidLoad {
     [super viewDidLoad];self.view.backgroundColor=UIColor.clearColor;self.view.accessibilityViewIsModal=YES;
     self.pages=[UIScrollView new];self.pages.accessibilityIdentifier=@"orbit.task.pages";self.pages.delegate=self;self.pages.clipsToBounds=YES;self.pages.showsHorizontalScrollIndicator=NO;self.pages.decelerationRate=UIScrollViewDecelerationRateFast;self.pages.directionalLockEnabled=YES;self.pages.bounces=NO;self.pages.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;self.pages.contentInset=UIEdgeInsetsZero;self.pages.scrollIndicatorInsets=UIEdgeInsetsZero;[self.view addSubview:self.pages];
+    if(self.tasks.count) {
+        UIButton *clear=[UIButton buttonWithType:UIButtonTypeSystem];
+        clear.accessibilityIdentifier=@"orbit.dock.clear";
+        [clear setTitle:@"全部关闭" forState:UIControlStateNormal];
+        [clear setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+        clear.titleLabel.font=[UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
+        clear.backgroundColor=[UIColor.blackColor colorWithAlphaComponent:.35];
+        clear.layer.cornerRadius=16;clear.layer.cornerCurve=kCACornerCurveContinuous;
+        clear.translatesAutoresizingMaskIntoConstraints=NO;
+        [clear addTarget:self action:@selector(clearAllTapped:) forControlEvents:UIControlEventTouchUpInside];
+        [self.view addSubview:clear];self.clearButton=clear;
+        [NSLayoutConstraint activateConstraints:@[
+            [clear.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:12],
+            [clear.trailingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.trailingAnchor constant:-16],
+            [clear.heightAnchor constraintEqualToConstant:32],
+            [clear.widthAnchor constraintGreaterThanOrEqualToConstant:84],
+        ]];
+    }
     if(!self.tasks.count) {
         UILabel *empty=[UILabel new];empty.accessibilityIdentifier=@"orbit.task.empty";empty.text=@"没有正在运行的 App";empty.textAlignment=NSTextAlignmentCenter;empty.font=[UIFont systemFontOfSize:15 weight:UIFontWeightMedium];empty.textColor=[UIColor.whiteColor colorWithAlphaComponent:.82];[self.view addSubview:empty];self.emptyLabel=empty;
     }

@@ -695,6 +695,23 @@ static void FinishLaunch(NSUUID *token,NSNumber *pid,NSError *error) {
     ((void(*)(id,SEL))objc_msgSend)(window,close);
     return YES;
 }
++ (BOOL)launchGuestCore:(NSDictionary *)guest error:(NSError **)error {
+    return [self launchGuest:guest error:error];
+}
++ (BOOL)launchGuestForced:(NSDictionary *)guest error:(NSError **)error {
+    if(![guest isKindOfClass:NSDictionary.class]) return Fail(error,@"应用信息不完整，未启动。");
+    NSMutableDictionary *forced=[guest mutableCopy];
+    forced[@"launchable"]=@YES;forced[@"builtin"]=@NO;
+    return [self launchGuest:forced error:error];
+}
++ (NSInteger)closeAllTasks {
+    NSInteger closed=0;
+    for(NSDictionary *task in [self runningTasks]) {
+        NSError *error=nil;
+        if([self closeTask:task error:&error]) closed++;
+    }
+    return closed;
+}
 + (BOOL)launchGuest:(NSDictionary *)guest error:(NSError **)error {
     if(!NSThread.isMainThread || ![self isEnabled]) return Fail(error,@"全屏多任务仅在已启用的 LC 宿主中可用。");
     if(![guest isKindOfClass:NSDictionary.class] || !TaskPathComponent(guest[@"path"]) ||

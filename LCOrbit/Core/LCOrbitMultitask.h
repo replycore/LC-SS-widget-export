@@ -28,6 +28,12 @@ FOUNDATION_EXPORT NSString *const LCOrbitMultitaskConfigurationChangedNotificati
 + (BOOL)closeTaskFromOverview:(NSDictionary *)task error:(NSError * _Nullable * _Nullable)error;
 + (BOOL)shouldShowFloatingMenu;
 + (BOOL)launchGuest:(NSDictionary *)guest error:(NSError * _Nullable * _Nullable)error;
+// Core launch path shared by the drawer and the wheel; forced skips the
+// launchable/builtin gate for an explicitly user-picked entry.
++ (BOOL)launchGuestCore:(NSDictionary *)guest error:(NSError * _Nullable * _Nullable)error;
++ (BOOL)launchGuestForced:(NSDictionary *)guest error:(NSError * _Nullable * _Nullable)error;
+// Close every running task (native and virtual); returns how many closed.
++ (NSInteger)closeAllTasks;
 + (BOOL)isCurrentGuest:(NSDictionary *)guest;
 + (BOOL)togglePiPForActiveWindow:(NSError * _Nullable * _Nullable)error;
 // Close the actual AVKit PiP session, not the running Guest process.

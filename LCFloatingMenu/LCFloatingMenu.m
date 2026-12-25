@@ -20,6 +20,11 @@
 #import "../LCOrbit/Core/LCOrbitSharedTweaksViewController.h"
 #import "../LCOrbit/Core/LCOrbitLogViewer.h"
 #import "../LCOrbit/Core/LCOrbitGuestUIKitDiagnostics.h"
+#import "../LCOrbit/Core/LCOrbitWheel.h"
+#import "../LCOrbit/Core/LCOrbitEdgeHandle.h"
+#import "../LCOrbit/Core/LCOrbitKeepAlive.h"
+#import "../LCOrbit/Core/LCOrbitAudioGuard.h"
+#import "../LCOrbit/Core/FMWheelSettings.h"
 #import <QuartzCore/QuartzCore.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
@@ -1740,6 +1745,8 @@ static UIImage *FMGuestIconSized(NSDictionary *app, CGFloat pixels) {
 
 @interface FMHitButton : UIButton
 @property(nonatomic,assign) BOOL docksLeft;
+@property(nonatomic,assign) NSTimeInterval fmTouchBeganAt;
+@property(nonatomic,assign) NSTimeInterval fmTouchEndedAt;
 @end
 @implementation FMHitButton
 - (BOOL)pointInside:(CGPoint)p withEvent:(UIEvent *)event {
@@ -1750,6 +1757,18 @@ static UIImage *FMGuestIconSized(NSDictionary *app, CGFloat pixels) {
     CGFloat x=self.docksLeft?0:CGRectGetWidth(self.bounds)-width;
     CGRect hit=CGRectMake(x,(CGRectGetHeight(self.bounds)-height)*.5,width,height);
     return CGRectContainsPoint(hit,p);
+}
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    self.fmTouchBeganAt=event.timestamp;
+    [super touchesBegan:touches withEvent:event];
+}
+- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    self.fmTouchEndedAt=event.timestamp;
+    [super touchesEnded:touches withEvent:event];
+}
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    self.fmTouchEndedAt=event.timestamp;
+    [super touchesCancelled:touches withEvent:event];
 }
 @end
 
@@ -2064,7 +2083,7 @@ static void FMPopItems(NSArray<NSDictionary *> *items,NSArray<UIView *> *divider
     }
 }
 
-@interface FMManager : NSObject <UIScrollViewDelegate,UIGestureRecognizerDelegate>
+@interface FMManager : NSObject <UIScrollViewDelegate,UIGestureRecognizerDelegate,LCOrbitEdgeHandleDelegate,FMWheelSettingsManager>
 @property(nonatomic,strong) UIWindow *window;
 @property(nonatomic,strong) UIView *overlayView;
 @property(nonatomic,strong) LCOrbitContext *orbitContext;
@@ -2091,6 +2110,7 @@ static void FMPopItems(NSArray<NSDictionary *> *items,NSArray<UIView *> *divider
 @property(nonatomic,assign) BOOL launchSystemMenuMode;
 @property(nonatomic,strong) UIView *settingsScreen;
 @property(nonatomic,assign) BOOL settingsDockRedrawScheduled;
+@property(nonatomic,assign) BOOL themeRedrawScheduled;
 @property(nonatomic,strong) UIWindow *settingsWindow;
 @property(nonatomic,strong) UIView *orbPreviewHost;
 @property(nonatomic,weak) UIView *dimensionsPreview;
@@ -2119,6 +2139,8 @@ static void FMPopItems(NSArray<NSDictionary *> *items,NSArray<UIView *> *divider
 @property(nonatomic,strong) NSTimer *orbUpdateTimer;
 @property(nonatomic,copy) NSString *page;
 @property(nonatomic,strong) NSArray<NSDictionary*> *apps;
+@property(nonatomic,strong) LCOrbitEdgeHandle *edgeHandle;
+@property(nonatomic,strong) NSArray<NSDictionary *> *wheelItems;
 // visibleApps sorts a copy on every call and one drawer build calls it seven
 // times. Remember the last result until the inventory or the order changes.
 + (instancetype)shared;
@@ -2791,6 +2813,7 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     }
     [self removePanel];
     [self drawOrb];
+    [self syncEdgeHandle];
     if(self.isOpen) {
         [self buildPanel];
         // A transient scene with no panel space must keep a usable edge tab.
@@ -5146,6 +5169,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
         [self spacer:s size:14];
         [self section:@"显示方式" sub:nil in:s];
         [self addRow:FMSettingsNavigationRow(@"侧边栏",@"微珠形态、展开栏布局、透明度与回弹动画",nil,nil,self,@selector(openDock)) height:60 to:s];
+        [self addRow:FMSettingsNavigationRow(@"轮盘与隐身把手",@"轮盘形状、把手样式、淡出与全屏侧边呼出",nil,nil,self,@selector(openWheelSettings)) height:60 to:s];
         [self spacer:s size:16];
         [self diyPage:s];
     } else if([category isEqualToString:@"behavior"]) {
@@ -5176,6 +5200,10 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
             [self spacer:s size:14];
             if(!FMHostUI()) [self note:@"多任务需要运行在 LiveContainer 本体：在 LiveContainer 设置里连点版本号 5 次进入开发者模式，开启「Load Tweaks to LiveContainer Itself」。" in:s];
         }
+        [self section:@"后台保活" sub:@"进后台后以混音静音播放保活，到时限自动停；音频守卫默认开，回前台不打断正在播放的音乐。" in:s];
+        [self settingSwitch:s title:@"后台保活" key:@"keepAliveEnabled" defaultValue:NO tag:70];
+        [self settingSlider:s title:@"保活时限（分钟）" key:@"keepAliveMinutes" min:5 max:240 def:30 tag:71];
+        [self settingSwitch:s title:@"音频守卫（不打断音乐）" key:@"audioGuardEnabled" defaultValue:YES tag:72];
         [self section:@"屏幕与旋转" sub:@"开启后跟随设备自由进入横屏自适应，播放视频时可保持屏幕常亮防息屏。" in:s];
         UIView *sw1=[self switchRowWithTitle:@"左横屏自适应" key:@"unlockOrientation" defaultValue:YES tag:22];
         UIView *sw2=[self switchRowWithTitle:@"锁定禁右横屏" key:@"lockBanRightLandscape" defaultValue:YES tag:24];
@@ -5188,12 +5216,8 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
         [self settingHapticSlider:s];
         [self spacer:s size:14];
         [self section:@"应用切换" sub:nil in:s];
-        UIView *sw4=[self switchRowWithTitle:@"最近打开的 App 置顶" key:@"recentAppsFirst" defaultValue:NO tag:20];
-        // 启动时自动打开上次退出或使用的页面（若在 LC 主页退出则停留在主页，在子 App 退出则打开子 App）
-        UIView *sw7=[self switchRowWithTitle:@"启动上次选择的页面" key:@"autoLaunchLastApp" defaultValue:NO tag:26];
         UIView *sw5=[self switchRowWithTitle:@"切换前二次确认" key:@"confirm" defaultValue:YES tag:2];
-        UIView *sw6=[self switchRowWithTitle:@"显示重启按钮" key:@"showRestart" defaultValue:YES tag:3];
-        UIView *appCard=FMCreateGroupedCard(@[sw4,sw7,sw5,sw6],16);
+        UIView *appCard=FMCreateGroupedCard(@[sw5],16);
         if(appCard) [s addArrangedSubview:appCard];
     } else if([category isEqualToString:@"compatibility"]) {
         [self compatibilityPage:s];
@@ -5434,8 +5458,6 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     [self addRow:FMSettingsNavigationRow(@"侧边栏",@"微珠形态、展开栏布局、透明度与回弹动画",nil,nil,self,@selector(openDock)) height:60 to:s];
     [self spacer:s size:8];
     [self section:@"基础交互" sub:nil in:s];
-    [self settingSwitch:s title:@"最近打开的 App 置顶"
-                 key:@"recentAppsFirst" defaultValue:NO tag:20];
     [self settingHapticSlider:s];
     [self settingSwitch:s title:@"切换前二次确认" key:@"confirm" defaultValue:YES tag:2];
     [self spacer:s size:10];
@@ -6257,7 +6279,6 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     [self spacer:s size:4];
     [self section:@"外观与位置" sub:nil in:s];
     [self settingSlider:s title:@"当前 App 微珠透明度" key:[@"appAlpha." stringByAppendingString:GuestID()] min:.20 max:1 def:FloatPref(@"idleAlpha",.72) tag:12];
-    [self settingSwitch:s title:@"双击展开（游戏防误触）" key:[@"doubleTap." stringByAppendingString:GuestID()] defaultValue:NO tag:8];
     [self spacer:s size:4];
     [self section:@"单任务切换行为" sub:nil in:s];
     [self settingSwitch:s title:@"当前 App 切换前确认" key:AppPref() defaultValue:BoolPref(@"confirm",YES) tag:4];
@@ -6316,6 +6337,8 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
         case 25:key=@"autoCheckUpdate";break;
         case 26:key=@"autoLaunchLastApp";break;
         case 27:key=@"adaptiveActivePreviewOnly";break;
+        case 70:key=@"keepAliveEnabled";break;
+        case 72:key=@"audioGuardEnabled";break;
         case 4:key=AppPref();break;
         default:return;
     }
@@ -6348,6 +6371,7 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
         if(sw.isOn) { self.appsScrollOffset=0; [self rememberCurrentApp]; }
         FMLog(@"recent-apps-first",sw.isOn?@"on":@"off");
     }
+    if(sw.tag==70) [[LCOrbitKeepAlive shared] refreshConfiguration];
     if(sw.tag==3||sw.tag==7||sw.tag==8) [self draw];
 }
 // The per-app bead opacity slider.
@@ -6363,6 +6387,13 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
         slider.value=bottomGap;
         SetPref(@"adaptiveDockBottomGap",@(bottomGap));
         FMLog(@"adaptive-dock-position",[NSString stringWithFormat:@"bottom-gap=%.0f",bottomGap]);
+        return;
+    }
+    if(slider.tag==71) {
+        CGFloat minutes=round(Clamp(slider.value,5,240));
+        slider.value=minutes;
+        SetPref(@"keepAliveMinutes",@(minutes));
+        [[LCOrbitKeepAlive shared] refreshConfiguration];
         return;
     }
     if(slider.tag!=12) return;
@@ -7319,7 +7350,7 @@ static BOOL sHasAttemptedAutoLaunch=NO;
     self.requestedAutomaticUpdate=YES;
     self.checkingUpdate=YES;
     __weak typeof(self) weakSelf=self;
-    FMFetchUpdateRelease(15,^(NSDictionary *fetched,NSError *error,NSUInteger sequence) {
+    FMFetchUpdateRelease(25,^(NSDictionary *fetched,NSError *error,NSUInteger sequence) {
         dispatch_async(dispatch_get_main_queue(),^{
             typeof(self) owner=weakSelf;
             // Cache even if Settings was closed; only a currently visible
@@ -7335,7 +7366,7 @@ static BOOL sHasAttemptedAutoLaunch=NO;
     self.checkingUpdate=YES;
     self.updateStatusLabel.text=@"正在检查最新发布版…";
     __weak typeof(self) weakSelf=self;
-    FMFetchUpdateRelease(15,^(NSDictionary *release,NSError *error,NSUInteger sequence) {
+    FMFetchUpdateRelease(25,^(NSDictionary *release,NSError *error,NSUInteger sequence) {
         dispatch_async(dispatch_get_main_queue(),^{
             typeof(self) owner=weakSelf;
             NSDictionary *accepted=release?FMCacheUpdateRelease(release,sequence):nil;
@@ -7343,7 +7374,7 @@ static BOOL sHasAttemptedAutoLaunch=NO;
             owner.updateStatusLabel.text=@"检查微珠最新发布版";
             if(!owner || ![owner isSettingsRootVisible]) return;
             if(!accepted) {
-                [owner presentUpdateResult:@"检查更新失败" message:error.localizedDescription?:@"无法获取 GitHub 最新发布信息。" showRepository:YES];
+                [owner presentUpdateResult:@"检查更新失败" message:[NSString stringWithFormat:@"%@\n大陆访问 GitHub 时好时坏，失败可稍后重试或切换网络。",error.localizedDescription?:@"无法获取 GitHub 最新发布信息。"] showRepository:YES];
             } else if(![LCOrbitUpdateRelease isNewerRelease:accepted thanVersion:FM_MENU_VERSION]) {
                 [owner presentUpdateResult:@"已是最新版本" message:[NSString stringWithFormat:@"当前 v%@，最新 v%@。",FM_MENU_VERSION,accepted[@"version"]] showRepository:NO];
             } else if(!FMHostUI()) {
@@ -7351,6 +7382,34 @@ static BOOL sHasAttemptedAutoLaunch=NO;
             } else [owner offerUpdateRelease:accepted automatic:NO];
         });
     });
+}
+- (void)finishUpdateCheckWithData:(NSData *)data error:(NSError *)error {
+    self.checkingUpdate=NO;
+    self.updateStatusLabel.text=@"检查微珠最新发布版";
+    if(error || !data.length) {
+        [self presentUpdateResult:@"检查更新失败"
+            message:[NSString stringWithFormat:@"%@\n大陆访问 GitHub 时好时坏，失败可稍后重试或切换网络。",
+                error.localizedDescription?:@"无法获取 GitHub 最新发布信息。"] showRepository:YES];
+        return;
+    }
+    id json=[NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    NSDictionary *release=[LCOrbitUpdateRelease validatedRelease:json error:nil];
+    if(!release) {
+        [self presentUpdateResult:@"检查更新失败" message:@"GitHub 返回的发布信息不完整，请稍后重试。" showRepository:YES];
+        return;
+    }
+    NSDictionary *accepted=FMCacheUpdateRelease(release,0);
+    if(![LCOrbitUpdateRelease isNewerRelease:accepted thanVersion:FM_MENU_VERSION])
+        [self presentUpdateResult:@"已是最新版本"
+            message:[NSString stringWithFormat:@"当前 v%@，最新 v%@。",FM_MENU_VERSION,accepted[@"version"]]
+            showRepository:NO];
+    else if(!FMHostUI())
+        [self presentUpdateResult:@"发现新版本" message:@"请返回 LC 主界面，在微珠设置中心安装更新。" showRepository:YES];
+    else [self offerUpdateRelease:accepted automatic:NO];
+}
+- (void)backFromPluginCenter {
+    [self.navigationController popViewControllerAnimated:YES];
+    [self rebuild];
 }
 - (void)openCompatibility {
     FMSettingsSectionController *detail=[[FMSettingsSectionController alloc] initWithSection:@"compatibility"];
@@ -7411,7 +7470,7 @@ static BOOL sHasAttemptedAutoLaunch=NO;
     [secondGap.heightAnchor constraintEqualToConstant:12].active=YES;
     [stack addArrangedSubview:secondGap];
     [manager section:@"管理与支持" sub:nil in:stack];
-    UIControl *apps=[self navigationRow:@"应用管理" subtitle:FMHostUI()?@"收藏、排序、自动画中画与独立设置":@"收藏、排序与独立设置"
+    UIControl *apps=[self navigationRow:@"应用排序" subtitle:FMHostUI()?@"收藏、排序、自动画中画与独立设置":@"收藏、排序与独立设置"
                                symbol:@"square.stack.3d.up.fill"
                            badgeColor:[UIColor colorWithRed:0/255.0 green:122/255.0 blue:255/255.0 alpha:1.0]
                                action:@selector(openApps)];
@@ -7545,7 +7604,7 @@ static BOOL sHasAttemptedAutoLaunch=NO;
         self.navigationItem.largeTitleDisplayMode=UINavigationItemLargeTitleDisplayModeNever;
     }
     NSDictionary *titles=@{@"appearance":@"显示与外观",@"behavior":@"交互与切换",
-                           @"apps":@"应用管理",@"compatibility":@"应用兼容性",@"diagnostics":@"诊断日志",@"github":@"GitHub 访问"};
+                           @"apps":@"应用排序",@"compatibility":@"应用兼容性",@"diagnostics":@"诊断日志",@"github":@"GitHub 访问"};
     self.title=titles[self.sectionKey]?:@"设置";
     self.view.backgroundColor=FMThemeColor(FMColorBackground);
     UIScrollView *scroll=[UIScrollView new];
@@ -8763,10 +8822,6 @@ static UIView *FMDockCard(UIStackView *rows) {
     [self addSlider:FMDockOption(@"adaptiveDockIconSize",@"Dock 图标大小") to:rows group:group when:FMDockWhenAdaptive];
     [self add:[self segmentRow:@"弹出动画" items:@[@"逐个",@"一起",@"关"] key:@"popAnimation" selected:FMPopMode()]
            to:rows group:group when:FMDockWhenAlways];
-    if(@available(iOS 26.0,*)) {
-        [self add:[self segmentRow:@"材质" items:@[@"标准玻璃",@"透明玻璃"] key:@"clearGlass" selected:BoolPref(@"clearGlass",NO)?1:0]
-               to:rows group:group when:FMDockWhenAlways];
-    }
     [self addSlider:FMDockOption(@"glassTint",nil) to:rows group:group when:FMDockWhenAlways];
     [self addNote:@"「上方常规圆角」开着时菜单上方是普通圆角、只有下方顺着屏幕边缘扫出去；关掉则上下都是对称的贴合弧。「上方留白」默认是 0，也就是只让开头部本身；想松一点往右调，嫌这点也多就往左调成负数，整块内容会往上提，一直提到贴着顶边。「预览底色跟随深浅」让上面那张预览卡在夜间换成深色底，看玻璃更接近真机；关掉就一直是浅色。\n展开后，长按某个 App 再上下滑，一块玻璃镜片会跟着手指走，松手切换，拖出菜单外松手则取消。App 很多时，把手指推到列表上下边缘，列表会自己滚动。" to:rows group:group];
 }
@@ -8943,6 +8998,144 @@ static UIView *FMDockCard(UIStackView *rows) {
 @end
 
 // The old standalone entrypoint is now one Orbit module. Core owns lifecycle notifications.
+
+// Wheel and stealth edge handle integration. The wheel core, the handle
+// and the wheel settings page live in LCOrbit/Core; FMManager supplies the
+// app inventory, activation and the background/task menu.
+@interface FMManager (FMWheelIntegration)
+- (void)syncEdgeHandle;
+- (void)openWheelSettings;
+@end
+@implementation FMManager (FMWheelIntegration)
+- (void)syncEdgeHandle {
+    if(!self.overlayView) return;
+    if(!self.edgeHandle)
+        self.edgeHandle=[[LCOrbitEdgeHandle alloc] initWithOverlayView:self.overlayView delegate:self];
+    self.edgeHandle.darkAppearance=FMMenuAppearance()==UIUserInterfaceStyleDark;
+    self.edgeHandle.accentColor=FMAccent();
+    [self.edgeHandle drawEdgeHandle];
+}
+- (void)openWheelSettings {
+    if(!self.settingsNavigation) return;
+    FMWheelSettingsController *page=[[FMWheelSettingsController alloc] initWithManager:self];
+    [self.settingsNavigation pushViewController:page animated:YES];
+}
+- (NSArray<NSDictionary *> *)wheelItemsWithCount:(NSInteger)count {
+    NSArray<NSDictionary *> *apps=[self orderedAppsForMenu];
+    BOOL outerEnabled=BoolPref(@"wheelOuterEnabled",YES);
+    NSInteger outerCount=(NSInteger)FloatPref(@"wheelOuterCount",0);
+    NSMutableArray<NSDictionary *> *items=[NSMutableArray array];
+    NSInteger inner=MAX(1,count);
+    for(NSInteger i=0;i<(NSInteger)apps.count;i++) {
+        NSDictionary *app=apps[i];
+        BOOL ring=outerEnabled && i>=inner && (outerCount<=0 || i<inner+outerCount);
+        if(i>=inner && !ring) break;
+        NSMutableDictionary *item=[NSMutableDictionary dictionaryWithDictionary:app];
+        item[@"app"]=app;
+        item[@"ring"]=@(ring);
+        item[@"running"]=@([LCOrbitMultitask isRunningGuest:app]);
+        UIView *iconView=[self iconViewForApp:app size:60];
+        if(iconView) {
+            UIGraphicsImageRenderer *renderer=[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(60,60)];
+            item[@"icon"]=[renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx){
+                [iconView.layer renderInContext:ctx.CGContext];
+            }];
+        }
+        [items addObject:item];
+    }
+    [items addObject:@{@"dock":@YES,@"title":@"返回主页",@"payload":@"__fm.wheel.home__"}];
+    return items;
+}
+- (void)applyWheelSettingsTo:(LCOrbitWheel *)wheel {
+    UIWindow *window=self.window;
+    wheel.iconSize=Clamp([LCOrbitEdgeHandle doubleForKey:@"wheelIconSize" window:window defaultValue:28],16,60);
+    wheel.homeGap=[LCOrbitEdgeHandle doubleForKey:@"wheelArcGap" window:window defaultValue:48];
+    wheel.dimBackground=[LCOrbitEdgeHandle boolForKey:@"wheelDimBackground" window:window defaultValue:NO];
+    wheel.dimAlpha=[LCOrbitEdgeHandle doubleForKey:@"wheelDimAlpha" window:window defaultValue:.18];
+    wheel.glassBackground=[LCOrbitEdgeHandle boolForKey:@"wheelGlassBackground" window:window defaultValue:NO];
+    wheel.glassAlpha=[LCOrbitEdgeHandle doubleForKey:@"wheelGlassAlpha" window:window defaultValue:.5];
+    CGFloat reach=[LCOrbitEdgeHandle doubleForKey:@"wheelReach" window:window defaultValue:0];
+    CGFloat span=[LCOrbitEdgeHandle doubleForKey:@"wheelSpan" window:window defaultValue:0];
+    CGFloat bulge=[LCOrbitEdgeHandle doubleForKey:@"wheelBulge" window:window defaultValue:0];
+    if(reach>0 && span>0) [wheel setShapeReach:reach span:span bulge:bulge];
+}
+- (BOOL)beginWheelAtAnchor:(CGPoint)anchor {
+    if(!self.overlayView) return NO;
+    NSInteger count=(NSInteger)FloatPref(@"wheelItemCount",5);
+    self.wheelItems=[self wheelItemsWithCount:Clamp(count,3,9)];
+    LCOrbitWheel *wheel=[LCOrbitWheel sharedWheel];
+    [self applyWheelSettingsTo:wheel];
+    wheel.facingLeft=anchor.x>self.overlayView.bounds.size.width*.5;
+    [wheel beginInView:self.overlayView center:anchor items:self.wheelItems];
+    return wheel.isActive;
+}
+- (void)updateWheelPoint:(CGPoint)point { [[LCOrbitWheel sharedWheel] updatePoint:point]; }
+- (void)cancelWheel { [[LCOrbitWheel sharedWheel] cancel]; self.wheelItems=nil; }
+- (void)endWheelAndActivate {
+    LCOrbitWheel *wheel=[LCOrbitWheel sharedWheel];
+    NSInteger index=wheel.hoverIndex;
+    NSArray<NSDictionary *> *items=self.wheelItems;
+    [wheel cancel];
+    self.wheelItems=nil;
+    if(index<0 || index>=(NSInteger)items.count) return;
+    [self activateWheelTask:items[index]];
+}
+- (void)activateWheelTask:(NSDictionary *)item {
+    if([item[@"payload"] isEqual:@"__fm.wheel.home__"] || [item[@"dock"] boolValue]) {
+        [self goHome];
+        return;
+    }
+    NSDictionary *app=item[@"app"] ?: item;
+    if([LCOrbitMultitask isRunningGuest:app]) [self switchToApp:app];
+    else [self launchApp:app];
+}
+// LCOrbitEdgeHandleDelegate
+- (void)edgeHandleDidTap:(LCOrbitEdgeHandle *)handle { [self showMultitaskMenuExpanded:NO]; }
+- (void)edgeHandleZoneDidTap:(LCOrbitEdgeHandle *)handle { [self showMultitaskMenuExpanded:NO]; }
+- (void)edgeHandleDidHold:(LCOrbitEdgeHandle *)handle { [self openSettings]; }
+- (void)edgeHandleZoneDidHold:(LCOrbitEdgeHandle *)handle { [self openSettings]; }
+- (BOOL)edgeHandle:(LCOrbitEdgeHandle *)handle beginWheelAtAnchor:(CGPoint)anchor {
+    return [self beginWheelAtAnchor:anchor];
+}
+- (void)edgeHandle:(LCOrbitEdgeHandle *)handle updateWheelPoint:(CGPoint)point {
+    [self updateWheelPoint:point];
+}
+- (void)edgeHandleDidEndWheelAndActivate:(LCOrbitEdgeHandle *)handle { [self endWheelAndActivate]; }
+- (void)edgeHandleDidRequestDirectHome:(LCOrbitEdgeHandle *)handle { [self goHome]; }
+- (BOOL)edgeHandleWheelIsActive:(LCOrbitEdgeHandle *)handle { return [LCOrbitWheel sharedWheel].isActive; }
+- (BOOL)edgeHandleSwitchGestureIsWheel:(LCOrbitEdgeHandle *)handle { return YES; }
+- (void)edgeHandle:(LCOrbitEdgeHandle *)handle performHapticWithIntensity:(CGFloat)intensity {
+    FMHaptic(UIImpactFeedbackStyleMedium,intensity);
+}
+// FMWheelSettingsManager
+- (UIColor *)wheelSettingsBackgroundColor { return FMThemeColor(FMColorBackground); }
+- (UIColor *)wheelSettingsSurfaceColor { return FMThemeColor(FMColorSurface); }
+- (UIColor *)wheelSettingsTextColor { return FMThemeColor(FMColorText); }
+- (UIColor *)wheelSettingsSecondaryColor { return FMThemeColor(FMColorSecondary); }
+- (UIColor *)wheelSettingsAccentColor { return FMAccent(); }
+- (void)updateWheelPreviewForSlider:(UISlider *)slider value:(CGFloat)value {
+    if(!self.overlayView) return;
+    LCOrbitWheel *wheel=[LCOrbitWheel sharedWheel];
+    if(!wheel.isActive) {
+        CGPoint anchor=CGPointMake(self.overlayView.bounds.size.width-24,
+                                   self.overlayView.bounds.size.height*.5);
+        if(![self beginWheelAtAnchor:anchor]) return;
+        wheel.previewMode=YES;
+    }
+    [self applyWheelSettingsTo:wheel];
+    [wheel relayoutLive];
+}
+- (void)hideWheelPreview {
+    LCOrbitWheel *wheel=[LCOrbitWheel sharedWheel];
+    if(wheel.previewMode) { [wheel cancel]; self.wheelItems=nil; }
+}
+- (void)valueSliderChanged:(UISlider *)slider { [self syncEdgeHandle]; }
+- (void)wheelSettings:(FMWheelSettingsController *)controller
+    didChangeSwitchKey:(NSString *)key tag:(NSInteger)tag value:(BOOL)value {
+    [self syncEdgeHandle];
+}
+@end
+
 @interface LCFloatingMenuModule : NSObject <LCOrbitModule>
 @property(nonatomic,strong) id launchFailureObserver;
 @property(nonatomic,strong) id taskMenuObserver;
@@ -8955,6 +9148,8 @@ static UIView *FMDockCard(UIStackView *rows) {
     [[FMManager shared] invalidatePendingLaunch];
     [FMManager shared].orbitContext=context;
     BOOL hostUI=FMHostUI();
+    [LCOrbitAudioGuard install];
+    [LCOrbitKeepAlive shared];
     if(hostUI) {
         if([LCOrbitMultitask isEnabled]) {
             NSError *error=nil;
