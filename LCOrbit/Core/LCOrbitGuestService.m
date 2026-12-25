@@ -34,6 +34,14 @@ static NSString *SideStoreFramework(void) {
     return [NSFileManager.defaultManager fileExistsAtPath:
         [path stringByAppendingPathComponent:@"LCAppInfo.plist"]]?path:nil;
 }
+// LiveStore has no builtin SideStore guest: the signer/renewal host
+// is LiveStore itself, so the builtin entry opens the LiveStore
+// host UI instead of a SideStore framework guest. Detected by the
+// host URL scheme the bootstrap hands guests (livestore*).
+static BOOL IsLiveStoreHost(void) {
+    NSString *scheme=String(HostCall(NSUserDefaults.class,@"lcAppUrlScheme"));
+    return [scheme hasPrefix:@"livestore"];
+}
 static NSString *Container(NSDictionary *lc, NSString **reason) {
     id raw=lc[@"LCDataUUID"];
     NSString *uuid=String(raw);
@@ -149,6 +157,13 @@ static NSArray<NSDictionary *> *ScanInstalledApps(NSMutableArray<NSString *> *di
     if(sideStore.length) [list addObject:@{@"path":@"builtinSideStore",@"title":@"SideStore",
         @"uuid":@"builtin",@"bundle":@"builtinSideStore",@"folder":sideStore,
         @"identity":@"builtin/SideStore",@"builtin":@YES,@"launchable":@YES,@"status":@""}];
+    else if(IsLiveStoreHost()) {
+        NSBundle *host=HostCall(NSUserDefaults.class,@"lcMainBundle");
+        [list addObject:@{@"path":@"builtinSideStore",@"title":@"LiveStore",
+            @"uuid":@"builtin",@"bundle":@"builtinSideStore",
+            @"folder":[host isKindOfClass:NSBundle.class]?host.bundlePath:@"",
+            @"identity":@"builtin/SideStore",@"builtin":@YES,@"launchable":@YES,@"status":@""}];
+    }
     [list sortUsingComparator:^NSComparisonResult(NSDictionary *a,NSDictionary *b) {
         NSComparisonResult order=[a[@"title"] localizedStandardCompare:b[@"title"]];
         return order==NSOrderedSame?[a[@"identity"] compare:b[@"identity"]]:order;
@@ -227,7 +242,9 @@ NSString *const LCOrbitGuestErrorDomain=@"LCOrbitGuestErrorDomain";
     NSString *uuid=String([LCOrbitHost guestInfo][@"LCDataUUID"]);
     return uuid.length && [uuid isEqualToString:app[@"uuid"]];
 }
-+ (BOOL)isBuiltInSideStoreAvailable { return SideStoreFramework().length>0; }
++ (BOOL)isBuiltInSideStoreAvailable {
+    return SideStoreFramework().length>0 || IsLiveStoreHost();
+}
 + (BOOL)isEligibleGuestPath:(NSString *)path uuid:(NSString *)uuid { return LegacyTarget(path,uuid)!=nil; }
 + (BOOL)launchGuest:(NSDictionary *)app error:(NSError **)error {
     if(![app isKindOfClass:NSDictionary.class] || !OrbitGuestPathComponent(String(app[@"path"])) ||
@@ -262,6 +279,19 @@ NSString *const LCOrbitGuestErrorDomain=@"LCOrbitGuestErrorDomain";
 }
 + (BOOL)launchBuiltInSideStoreWithError:(NSError **)error {
     if(![self isBuiltInSideStoreAvailable]) return Fail(error,LCOrbitGuestErrorSideStoreMissing,@"当前 LC+SS 没有可用的内置 SideStore。");
+    if(!SideStoreFramework().length && IsLiveStoreHost()) {
+        // LiveStore equivalent: the signer is the host itself.
+        // From a guest, switch back to the host UI (selected=ui);
+        // already in the host UI, bring its home scene forward via
+        // the host's own empty-host deep link (livestore://).
+        if([LCOrbitHost isHostUI]) {
+            NSString *scheme=String(HostCall(NSUserDefaults.class,@"lcAppUrlScheme"));
+            NSURL *home=[NSURL URLWithString:[NSString stringWithFormat:@"%@://",scheme]];
+            if(home) [UIApplication.sharedApplication openURL:home options:@{} completionHandler:nil];
+            return YES;
+        }
+        return [self launchGuestPath:@"ui" uuid:@"builtin" error:error];
+    }
     Class utils=NSClassFromString(@"LCSharedUtils");
     SEL launch=NSSelectorFromString(@"launchToGuestAppWithClassicMode:");
     if(![utils respondsToSelector:launch]) return Fail(error,LCOrbitGuestErrorMissingAPI,@"当前 LC 缺少内置应用启动接口。");

@@ -30,6 +30,12 @@ static NSMutableArray<LCOrbitTaskWindow *> *TaskWindows;
 static __weak id ActiveWindow;
 static NSUUID *PendingLaunch;
 static NSDictionary *PendingGuest;
+// Plugin-side bookkeeping for the native task most recently
+// brought to front through this plugin (launch/activate);
+// showHome/close clear it. This is only the fallback: the
+// foreground scene scan below is authoritative when it can
+// decide, so system-gesture scene switches are reflected too.
+static NSString *ActiveNativeContainer;
 
 static id Call(id object,NSString *name) {
     SEL selector=NSSelectorFromString(name);
@@ -68,6 +74,78 @@ static BOOL LSNativeSupported(void) {
     return [application respondsToSelector:scenes] &&
         ((BOOL(*)(id,SEL))objc_msgSend)(application,scenes);
 }
+// A native task scene hosts its AppSceneViewController directly
+// (SwiftUI representable); a virtual task hosts it inside a
+// DecoratedAppSceneViewController in the main scene. Only the
+// former identifies a native scene / native active container.
+static id FindNativeAppSceneVC(UIViewController *controller) {
+    if(!controller) return nil;
+    Class decorated=NSClassFromString(@"DecoratedAppSceneViewController");
+    if(decorated && [controller isKindOfClass:decorated]) return nil;
+    Class sceneClass=NSClassFromString(@"AppSceneViewController");
+    if(sceneClass && [controller isKindOfClass:sceneClass]) return controller;
+    for(UIViewController *child in controller.childViewControllers) {
+        id found=FindNativeAppSceneVC(child);
+        if(found) return found;
+    }
+    return FindNativeAppSceneVC(controller.presentedViewController);
+}
+static id NativeAppSceneVCInScene(UIWindowScene *scene) {
+    for(UIWindow *window in scene.windows) {
+        id found=FindNativeAppSceneVC(window.rootViewController);
+        if(found) return found;
+    }
+    return nil;
+}
+// Authoritative native-active query, plugin-side only: scan the
+// foreground-active window scene and map it to a container through
+// the native AppSceneViewController's own dataUUID. Returns the
+// container, @"" when the foreground scene is definitively not a
+// native task scene (host home / virtual guest), or nil when the
+// scan cannot decide (no foreground scene, host class absent) and
+// the caller must fall back to bookkeeping.
+static NSString *ForegroundNativeContainer(void) {
+    if(!NSThread.isMainThread) return nil;
+    if(!NSClassFromString(@"AppSceneViewController")) return nil;
+    BOOL sawForeground=NO;
+    for(UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if(![scene isKindOfClass:UIWindowScene.class] ||
+           scene.activationState!=UISceneActivationStateForegroundActive) continue;
+        sawForeground=YES;
+        id appScene=NativeAppSceneVCInScene((UIWindowScene *)scene);
+        if(!appScene) continue;
+        id container=Call(appScene,@"dataUUID");
+        if([container isKindOfClass:NSString.class] && [container length])
+            return container;
+        return nil;
+    }
+    return sawForeground ? @"" : nil;
+}
+// The host home scene is the window scene that hosts no native
+// task and has a normal-level window with a root controller
+// (plugin overlay/settings windows sit above normal level).
+static UIWindowScene *HostHomeScene(void) {
+    if(!NSThread.isMainThread) return nil;
+    UIWindowScene *best=nil;
+    NSInteger bestScore=-1;
+    for(UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if(![scene isKindOfClass:UIWindowScene.class]) continue;
+        UIWindowScene *windowScene=(UIWindowScene *)scene;
+        if(NativeAppSceneVCInScene(windowScene)) continue;
+        NSInteger score=0;
+        BOOL hasRoot=NO;
+        for(UIWindow *window in windowScene.windows) {
+            if(window.windowLevel!=UIWindowLevelNormal || !window.rootViewController)
+                continue;
+            hasRoot=YES;
+            if(window.isKeyWindow) score+=2;
+        }
+        if(!hasRoot) continue;
+        if(scene.activationState==UISceneActivationStateForegroundInactive) score+=1;
+        if(score>bestScore) { bestScore=score;best=windowScene; }
+    }
+    return best;
+}
 static void DismissTaskOverview(void) {
     Class switcher=NSClassFromString(@"LCOrbitTaskSwitcher");SEL dismiss=NSSelectorFromString(@"dismiss");
     if([switcher respondsToSelector:dismiss]) ((void(*)(id,SEL))objc_msgSend)(switcher,dismiss);
@@ -101,10 +179,16 @@ static NSDictionary *NativeTask(NSDictionary *guest) {
     NSString *token=[info[@"pid"] isKindOfClass:NSNumber.class]?
         [NSString stringWithFormat:@"ls-native-%@-%@",guest[@"uuid"],info[@"pid"]]:
         [NSString stringWithFormat:@"ls-native-%@",guest[@"uuid"]];
-    // LiveStore exposes no active-scene query; active stays NO rather
-    // than guessing foreground state.
+    // Active: the foreground-scene scan decides when it can (it
+    // sees system-gesture switches the plugin did not orchestrate);
+    // bookkeeping / a host-reported flag are only the fallback for
+    // an inconclusive scan.
+    NSString *foreground=ForegroundNativeContainer();
+    BOOL active=foreground ? [foreground isEqual:guest[@"uuid"]] :
+        ([ActiveNativeContainer isEqual:guest[@"uuid"]] ||
+         [info[@"active"] boolValue]);
     return @{@"bundle":guest[@"path"],@"container":guest[@"uuid"],
-        @"folder":guest[@"folder"],@"running":@YES,@"active":@NO,@"token":token};
+        @"folder":guest[@"folder"],@"running":@YES,@"active":@(active),@"token":token};
 }
 static NSArray<NSDictionary *> *LSNativeTasks(NSArray<NSDictionary *> *inventory) {
     if(!LSHasNativeInterfaces()) return @[];
@@ -362,7 +446,9 @@ static void FinishLaunch(NSUUID *token,NSNumber *pid,NSError *error) {
     DismissTaskOverview();
     if([task[@"native"] boolValue]) {
         Class manager=NativeWindowManager();SEL activate=NSSelectorFromString(@"openExistingAppWindowWithDataUUID:");
-        if([manager respondsToSelector:activate] && ((BOOL(*)(id,SEL,id))objc_msgSend)(manager,activate,task[@"uuid"])) return YES;
+        if([manager respondsToSelector:activate] && ((BOOL(*)(id,SEL,id))objc_msgSend)(manager,activate,task[@"uuid"])) {
+            ActiveNativeContainer=[task[@"uuid"] copy];return YES;
+        }
     } else {
         id window=task[@"window"];SEL activate=NSSelectorFromString(@"orbit_activate");
         if([window respondsToSelector:activate]) { ((void(*)(id,SEL))objc_msgSend)(window,activate);return YES; }
@@ -498,14 +584,29 @@ static void FinishLaunch(NSUUID *token,NSNumber *pid,NSError *error) {
     if(![self isEnabled]) return;
     DismissTaskOverview();
     if([self usesNativeTaskWindows]) {
-        // LiveStore has no bring-main-scene-front API; minimizing the
-        // dock windows is the closest host action.
+        // Native windows live in their own scenes. Route the host
+        // UI home through its empty-host deep link (livestore://
+        // routes to home), then explicitly activate the host home
+        // scene session so the main scene comes forward even if
+        // the deep link is only delivered, not foregrounded. Both
+        // are plugin-side; minimize virtual dock windows as well.
         id dock=Call(NSClassFromString(@"MultitaskDockManager"),@"shared");
         SEL home=NSSelectorFromString(@"minimizeAllWindowsWithExcept:");
         if([dock respondsToSelector:home]) ((void(*)(id,SEL,id))objc_msgSend)(dock,home,nil);
+        NSString *scheme=Call(NSUserDefaults.class,@"lcAppUrlScheme");
+        if([scheme isKindOfClass:NSString.class] && scheme.length) {
+            NSURL *url=[NSURL URLWithString:[NSString stringWithFormat:@"%@://",scheme]];
+            if(url) [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
+        }
+        UIWindowScene *homeScene=HostHomeScene();
+        if(homeScene && homeScene.activationState!=UISceneActivationStateForegroundActive)
+            [UIApplication.sharedApplication
+                requestSceneSessionActivation:homeScene.session
+                userActivity:nil options:nil errorHandler:nil];
     }
     for(id window in [self windows]) SetVisible(window,NO);
     ActiveWindow=nil;
+    ActiveNativeContainer=nil;
     RefreshAutomaticPiP();
 }
 + (BOOL)isRunningGuest:(NSDictionary *)guest {
@@ -534,7 +635,10 @@ static void FinishLaunch(NSUUID *token,NSNumber *pid,NSError *error) {
     if(dismissOverview) DismissTaskOverview();
     if(MatchingNativeTask(guest,NativeTask(guest))) {
         Class manager=NativeTaskManager();SEL close=NSSelectorFromString(@"terminateAppWithContainer:");
-        if([manager respondsToSelector:close] && ((BOOL(*)(id,SEL,id))objc_msgSend)(manager,close,guest[@"uuid"])) return YES;
+        if([manager respondsToSelector:close] && ((BOOL(*)(id,SEL,id))objc_msgSend)(manager,close,guest[@"uuid"])) {
+            if([ActiveNativeContainer isEqual:guest[@"uuid"]]) ActiveNativeContainer=nil;
+            return YES;
+        }
         return Fail(error,@"系统窗口已经退出或暂不可关闭。");
     }
     NSString *folder=CanonicalFolder(guest[@"folder"]);
@@ -573,7 +677,9 @@ static void FinishLaunch(NSUUID *token,NSNumber *pid,NSError *error) {
     if(native) {
         if(!MatchingNativeTask(guest,native)) return Fail(error,@"系统任务尚未就绪或应用作用域已变化，请稍后重试。");
         Class manager=NativeWindowManager();SEL activate=NSSelectorFromString(@"openExistingAppWindowWithDataUUID:");
-        if([manager respondsToSelector:activate] && ((BOOL(*)(id,SEL,id))objc_msgSend)(manager,activate,guest[@"uuid"])) return YES;
+        if([manager respondsToSelector:activate] && ((BOOL(*)(id,SEL,id))objc_msgSend)(manager,activate,guest[@"uuid"])) {
+            ActiveNativeContainer=[guest[@"uuid"] copy];return YES;
+        }
         return Fail(error,@"系统窗口暂不可激活，请从系统多任务切回。");
     }
     if(![self usesAdaptiveSwitcher] && ![self usesSystemMenu] && [SharedDefaults() integerForKey:@"LCMultitaskMode"]!=0)
@@ -615,6 +721,7 @@ static void FinishLaunch(NSUUID *token,NSNumber *pid,NSError *error) {
             if(NSThread.isMainThread) FinishLaunch(token,pid,failure);
             else dispatch_async(dispatch_get_main_queue(),^{FinishLaunch(token,pid,failure);});
         };
+        ActiveNativeContainer=[guest[@"uuid"] copy];
         ((void(*)(id,SEL,id,id,id,id))objc_msgSend)(manager,open,guest[@"title"]?:guest[@"path"],guest[@"uuid"],guest[@"path"],completion);
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,30*NSEC_PER_SEC),dispatch_get_main_queue(),^{
             if(PendingLaunch==token) { NSError *timeout=nil;Fail(&timeout,@"系统窗口启动超时，请从 LC 检查应用状态。");FinishLaunch(token,nil,timeout); }

@@ -165,23 +165,36 @@ static BOOL UAutomaticSigningInProgress=NO;
             return;
         }
         // Never replace first and discover afterward that the signer is absent.
+        // Two host surfaces: LiveContainer's LCUtils ZSign entry, and
+        // LiveStore's GuestSigningBridge (signFilesAt:completion:,
+        // certificate stays in the host keychain service — no
+        // plaintext cert/password crosses into the plugin).
         Class utils=NSClassFromString(@"LCUtils");
         Class shared=NSClassFromString(@"LCSharedUtils");
         SEL sign=NSSelectorFromString(@"signFilesWithZSignWithURLs:completionHandler:");
         SEL certificate=NSSelectorFromString(@"certificateData");
         SEL password=NSSelectorFromString(@"certificatePassword");
+        Class bridgeClass=NSClassFromString(@"GuestSigningBridge");
+        SEL bridgeShared=NSSelectorFromString(@"shared");
+        SEL bridgeSign=NSSelectorFromString(@"signFilesAt:completion:");
+        id bridge=([bridgeClass respondsToSelector:bridgeShared] &&
+                   [bridgeClass instancesRespondToSelector:bridgeSign])?
+            ((id(*)(id,SEL))objc_msgSend)(bridgeClass,bridgeShared):nil;
         BOOL (*hostVerifier)(const char *)=(BOOL (*)(const char *))dlsym(RTLD_DEFAULT,"checkCodeSignature");
-        if(!utils || !shared || ![utils respondsToSelector:sign] ||
-           ![utils respondsToSelector:certificate] || ![shared respondsToSelector:password]) {
-            if(completion) completion(NO,UErr(11,@"当前 LC 未提供可验证的原生 ZSign 签名接口，请使用 LC Tweaks 页面签名。"));
+        BOOL legacySigner=utils && shared && [utils respondsToSelector:sign] &&
+            [utils respondsToSelector:certificate] && [shared respondsToSelector:password];
+        if(!legacySigner && !bridge) {
+            if(completion) completion(NO,UErr(11,@"当前 LC 未提供可验证的原生签名接口，请使用 LC Tweaks 页面签名。"));
             return;
         }
-        NSData *cert=((id(*)(id,SEL))objc_msgSend)(utils,certificate);
-        NSString *pass=((id(*)(id,SEL))objc_msgSend)(shared,password);
-        if(![cert isKindOfClass:NSData.class] || !cert.length ||
-           ![pass isKindOfClass:NSString.class] || !pass.length) {
-            if(completion) completion(NO,UErr(12,@"LC 未配置有效的签名证书或密码。旧插件未被替换。"));
-            return;
+        if(legacySigner) {
+            NSData *cert=((id(*)(id,SEL))objc_msgSend)(utils,certificate);
+            NSString *pass=((id(*)(id,SEL))objc_msgSend)(shared,password);
+            if(![cert isKindOfClass:NSData.class] || !cert.length ||
+               ![pass isKindOfClass:NSString.class] || !pass.length) {
+                if(completion) completion(NO,UErr(12,@"LC 未配置有效的签名证书或密码。旧插件未被替换。"));
+                return;
+            }
         }
         const char *root=getenv("LC_HOME_PATH");
         if(!root || !root[0]) {
@@ -239,8 +252,13 @@ static BOOL UAutomaticSigningInProgress=NO;
             });
         };
         @try {
-            ((id(*)(id,SEL,NSArray *,id))objc_msgSend)(utils,sign,
-                @[[NSURL fileURLWithPath:destination]],signedResult);
+            if(legacySigner) {
+                ((id(*)(id,SEL,NSArray *,id))objc_msgSend)(utils,sign,
+                    @[[NSURL fileURLWithPath:destination]],signedResult);
+            } else {
+                ((void(*)(id,SEL,NSArray *,id))objc_msgSend)(bridge,bridgeSign,
+                    @[[NSURL fileURLWithPath:destination]],signedResult);
+            }
         } @catch(NSException *exception) {
             signedResult(NO,UErr(18,@"LC 签名接口执行异常。"));
         }
