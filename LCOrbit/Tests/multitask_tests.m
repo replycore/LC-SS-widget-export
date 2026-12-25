@@ -441,10 +441,11 @@ int main(void) {
             NSUInteger oldVirtualLaunches=Launches;
             Expect(![bridge launchGuest:namesake error:&error] && NativeLaunches==0,@"new native launch rejects same-name app when LC resolves another scope");
             Expect([bridge launchGuest:a error:&error] && NativeLaunches==1 && Launches==oldVirtualLaunches,@"iPad adaptive launch uses native-window bridge without virtual fallback");
-            Expect([bridge isRunningGuest:a] && ![bridge isCurrentGuest:a],@"native window participates in exact running identity; LiveStore exposes no active-scene query");
+            Expect([bridge isRunningGuest:a] && [bridge isCurrentGuest:a],@"native window participates in exact running identity and is current after launch");
             Expect([bridge launchGuest:a error:&error] && NativeLaunches==1 && NativeActivations==1,@"native relaunch activates existing window");
             [bridge showHome];
             Expect(NativeHomes==1 && [NativeTask[@"running"] boolValue],@"native Home activates LC main scene without ending task");
+            Expect(![bridge isCurrentGuest:a],@"native Home clears the current-task marker");
             Expect(![bridge closeGuest:namesake error:&error] && NativeCloses==0,@"native close rejects different-scope namesake");
             NSDictionary *nativeCard=[bridge runningTasks].firstObject;
             Expect([nativeCard[@"native"] boolValue] && !nativeCard[@"window"] && [nativeCard[@"token"] isEqual:@"ls-native-a-789"],@"native descriptor retains token without virtual-view placeholder");
